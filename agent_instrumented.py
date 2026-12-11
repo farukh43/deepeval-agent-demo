@@ -19,6 +19,7 @@ without ever touching this file again.
 
 import asyncio
 import os
+import sys
 
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
@@ -79,7 +80,8 @@ llm = ChatAnthropic(model="claude-sonnet-4-6", temperature=0)
 _mcp_tools = asyncio.run(
     MultiServerMCPClient({
         "shopease": {
-            "command": "python",
+            # Use this interpreter (the venv), not whatever "python" is on PATH.
+            "command": sys.executable,
             "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_server.py")],
             "transport": "stdio",
         }
@@ -104,16 +106,25 @@ agent = create_agent(
 deepeval_callback = CallbackHandler()
 
 
-def support_agent(user_input: str) -> str:
+async def a_support_agent(user_input: str) -> str:
     """Run the agent on a user message and return the final reply."""
-    # --- (3) NEW: pass the callback handler in the .invoke() config ------
-    result = asyncio.run(agent.ainvoke(
+    # --- (3) NEW: pass the callback handler in the .ainvoke() config -----
+    # Async end to end: MCP tools are async-only, and the caller's event loop
+    # (e.g. DeepEval's evals_iterator) must own every task LangChain creates.
+    result = await agent.ainvoke(
         {"messages": [{"role": "user", "content": user_input}]},
         config={"callbacks": [deepeval_callback]},
-                 ))
-    reply = result["messages"][-1].content
+    )
+    # .text, not .content: Claude can return content as a list of blocks
+    # (or an empty list), while .text always gives a plain string.
+    reply = result["messages"][-1].text
     update_current_trace(output=reply)
     return reply
+
+
+def support_agent(user_input: str) -> str:
+    """Sync wrapper for scripts. Do not call from inside a running event loop."""
+    return asyncio.run(a_support_agent(user_input))
 
 
 if __name__ == "__main__":

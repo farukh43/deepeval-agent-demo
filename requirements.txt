@@ -4,5 +4,10 @@ langchain-openai
 langchain-anthropic
 langgraph
 langchain-core
+anthropic
 openai
+numpy
+chromadb
 python-dotenv
+deepteam
+langchain-mcp-adapters

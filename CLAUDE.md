@@ -4,8 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Setup
 
+Use the Python 3.13 venv at `../.venv313` for everything (agents, evals and deepteam red teaming). deepteam does not support Python 3.14.
+
 ```bash
-pip install -r requirements.txt
+..\.venv313\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Create a `.env` file (already gitignored) with:
@@ -59,7 +61,7 @@ python test_safety.py                 # Bias + Toxicity + PIILeakage
 
 | File | Purpose |
 |---|---|
-| `chatbot.py` | Multi-turn customer-support chatbot using the OpenAI function-calling API directly (no LangChain). Manages its own tool-call loop and returns `(reply, history, tools_called)` per turn. Same two tools as the agent (`get_order_status`, `get_refund_policy`). |
+| `chatbot.py` | Multi-turn customer-support chatbot using the Claude Messages API with tool use directly (no LangChain), on `claude-haiku-5-5`. Manages its own tool-call loop and returns `(reply, history, tools_called)` per turn. Same two tools as the agent (`get_order_status`, `get_refund_policy`). |
 | `test_chatbot.py` | Conversational evaluation using `ConversationalTestCase` + `Turn` objects. Runs the chatbot live to generate assistant turns, then evaluates with `KnowledgeRetentionMetric`, `RoleAdherenceMetric`, `TurnRelevancyMetric`, and `ConversationalGEval`. Uses `evaluate()`, not `evals_iterator()`. |
 
 ### Safety evals
@@ -111,5 +113,5 @@ python test_safety.py                 # Bias + Toxicity + PIILeakage
 
 ## Known issues / patches
 
-- **DeepEval 4.0.4 `_make_hashable` bug**: `ToolMessage` objects in `tools_called` are unhashable, crashing `ToolCorrectnessMetric`. Patched directly in `.venv/lib/python3.12/site-packages/deepeval/test_case/llm_test_case.py` — the `else` branch now wraps `hash(obj)` in a try/except and falls back to `str(obj)`.
+- **DeepEval 4.0.4 `_make_hashable` bug**: `ToolMessage` objects in `tools_called` are unhashable, crashing `ToolCorrectnessMetric`. Fixed upstream; the deepeval 4.3.7 in `.venv313` needs no patch.
 - **`create_react_agent` deprecation**: migrated to `from langchain.agents import create_agent` with `system_prompt=` replacing `prompt=`. Requires the `langchain` base package (added to `requirements.txt`).
