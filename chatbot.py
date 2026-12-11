@@ -1,7 +1,7 @@
 """
 chatbot.py
 ==========
-A multi-turn customer-support chatbot with tool calling, built with GPT-4o.
+A multi-turn customer-support chatbot with tool calling, built with Claude Haiku 5.5.
 
 Tools available (same data as agent_plain.py):
   - get_order_status(order_id)   → real-time shipping status from in-memory DB
@@ -30,10 +30,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import json
-from openai import OpenAI
+import anthropic
 
-client = OpenAI()
+# Reads ANTHROPIC_API_KEY from the environment (.env).
+client = anthropic.Anthropic()
+
+MODEL = "claude-haiku-5-5"
 
 # ---------------------------------------------------------------------------
 # In-memory data (same as agent_plain.py)
@@ -52,41 +54,35 @@ REFUND_POLICIES = {
 }
 
 # ---------------------------------------------------------------------------
-# Tool definitions — passed to the OpenAI API
+# Tool definitions — passed to the Claude API
 # ---------------------------------------------------------------------------
 TOOLS = [
     {
-        "type": "function",
-        "function": {
-            "name": "get_order_status",
-            "description": "Look up the shipping status of a customer order by its ID.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "order_id": {
-                        "type": "string",
-                        "description": "The order ID, e.g. ORD-1042",
-                    }
-                },
-                "required": ["order_id"],
+        "name": "get_order_status",
+        "description": "Look up the shipping status of a customer order by its ID.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "order_id": {
+                    "type": "string",
+                    "description": "The order ID, e.g. ORD-1042",
+                }
             },
+            "required": ["order_id"],
         },
     },
     {
-        "type": "function",
-        "function": {
-            "name": "get_refund_policy",
-            "description": "Return the refund/return policy for a product category.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "category": {
-                        "type": "string",
-                        "description": "Product category, e.g. electronics, clothing, food",
-                    }
-                },
-                "required": ["category"],
+        "name": "get_refund_policy",
+        "description": "Return the refund/return policy for a product category.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "description": "Product category, e.g. electronics, clothing, food",
+                }
             },
+            "required": ["category"],
         },
     },
 ]
@@ -148,37 +144,45 @@ def chat(
     tools_called = []
 
     while True:
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}] + history,
+        response = client.messages.create(
+            model=MODEL,
+            max_tokens=16000,
+            system=SYSTEM_PROMPT,
+            messages=history,
             tools=TOOLS,
-            tool_choice="auto",
-            temperature=0,
         )
 
-        msg = response.choices[0].message
+        # A refusal or a cut-off reply is not a usable answer, so fail loudly.
+        if response.stop_reason in ("refusal", "max_tokens"):
+            raise RuntimeError(f"Chatbot reply incomplete: stop_reason={response.stop_reason}")
+
+        # Keep the full content (thinking and tool_use blocks too): Claude needs
+        # it back unchanged on the next request.
+        history = history + [{"role": "assistant", "content": response.content}]
 
         # No tool call — final answer
-        if not msg.tool_calls:
-            reply = msg.content
-            history = history + [{"role": "assistant", "content": reply}]
+        if response.stop_reason != "tool_use":
+            reply = "".join(b.text for b in response.content if b.type == "text")
             return reply, history, tools_called
 
-        # Execute every tool the model requested, then loop back
-        history = history + [msg]          # append the assistant's tool-call message
-        for tc in msg.tool_calls:
-            args = json.loads(tc.function.arguments)
-            result = _execute_tool(tc.function.name, args)
+        # Execute every tool the model requested, then loop back.
+        # All results go back together in a single user message.
+        tool_results = []
+        for block in response.content:
+            if block.type != "tool_use":
+                continue
+            result = _execute_tool(block.name, block.input)
             tools_called.append({
-                "name":   tc.function.name,
-                "args":   args,
+                "name":   block.name,
+                "args":   block.input,
                 "result": result,
             })
-            history = history + [{
-                "role":         "tool",
-                "tool_call_id": tc.id,
-                "content":      result,
-            }]
+            tool_results.append({
+                "type":        "tool_result",
+                "tool_use_id": block.id,
+                "content":     result,
+            })
+        history = history + [{"role": "user", "content": tool_results}]
 
 
 # ---------------------------------------------------------------------------
